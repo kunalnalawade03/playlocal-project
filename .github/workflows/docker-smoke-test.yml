@@ -1,0 +1,36 @@
+name: Docker submission smoke test
+
+on:
+  push:
+    branches:
+      - submission/docker-ready
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  docker-smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Validate Compose configuration without .env
+        run: docker compose config --quiet
+
+      - name: Build and start without external API keys
+        run: docker compose up --build -d --wait
+        env:
+          DEMO_MODE: "true"
+
+      - name: Verify API health endpoint
+        run: curl --fail --retry 12 --retry-delay 5 http://localhost:8080/api/healthz
+
+      - name: Verify main application is served
+        run: |
+          curl --fail http://localhost:8080/ -o /tmp/playlocal.html
+          grep -q 'id="root"' /tmp/playlocal.html
+
+      - name: Stop containers
+        if: always()
+        run: docker compose down -v
