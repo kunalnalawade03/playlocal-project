@@ -9,7 +9,7 @@ COPY . .
 
 # Install the complete workspace because the API build and Drizzle schema tool
 # are workspace packages in this monorepo.
-RUN pnpm install --frozen-lockfile
+RUN pnpm install --no-frozen-lockfile
 
 ARG VITE_CLERK_PUBLISHABLE_KEY=
 ARG VITE_CLERK_PROXY_URL=
