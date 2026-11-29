@@ -1,12 +1,14 @@
 name: Docker submission smoke test
 
 on:
-  push:
-    branches:
-      - submission/docker-ready
   pull_request:
     branches:
       - main
+  workflow_dispatch:
+
+concurrency:
+  group: docker-review-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   docker-smoke-test:
