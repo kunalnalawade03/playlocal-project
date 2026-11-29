@@ -57,9 +57,10 @@ app.use("/api", router);
 // Serve the compiled React application from the same origin as the API.
 // This keeps the submission to one public web port and avoids CORS setup.
 if (process.env.NODE_ENV === "production") {
+  // Resolve relative to this bundled API file, not pnpm's package working directory.
   const frontendDirectory = path.resolve(
-    process.cwd(),
-    "artifacts/playlocal/dist/public",
+    import.meta.dirname,
+    "../../playlocal/dist/public",
   );
   app.use(express.static(frontendDirectory));
   app.use((req, res, next) => {
