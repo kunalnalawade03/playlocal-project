@@ -1,0 +1,46 @@
+services:
+  database:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-playlocal}
+      POSTGRES_USER: ${POSTGRES_USER:-playlocal}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-playlocal_demo_password}
+    volumes:
+      - playlocal-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-playlocal} -d ${POSTGRES_DB:-playlocal}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VITE_CLERK_PUBLISHABLE_KEY: ${VITE_CLERK_PUBLISHABLE_KEY:-}
+        VITE_CLERK_PROXY_URL: ${VITE_CLERK_PROXY_URL:-}
+    environment:
+      NODE_ENV: production
+      PORT: "5000"
+      DEMO_MODE: ${DEMO_MODE:-true}
+      DATABASE_URL: postgres://${POSTGRES_USER:-playlocal}:${POSTGRES_PASSWORD:-playlocal_demo_password}@database:5432/${POSTGRES_DB:-playlocal}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      CLERK_PUBLISHABLE_KEY: ${CLERK_PUBLISHABLE_KEY:-}
+      CLERK_SECRET_KEY: ${CLERK_SECRET_KEY:-}
+    ports:
+      - "${PLAYLOCAL_PORT:-8080}:5000"
+    depends_on:
+      database:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5000/api/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+
+volumes:
+  playlocal-postgres:

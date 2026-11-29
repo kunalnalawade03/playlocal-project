@@ -48,3 +48,10 @@ Thumbs.db
 .cache/
 .local/
 .conversation/
+
+
+# Local environment and Docker state
+.env
+.env.*
+!.env.example
+postgres-data/

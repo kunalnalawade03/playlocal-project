@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type ChangeEvent } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type ChangeEvent } from 'react';
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { Link, Redirect, Route, Router as WouterRouter, Switch, useLocation, useParams } from 'wouter';
-import { ClerkProvider, Show, SignIn, SignUp, useClerk, useUser } from '@clerk/react';
-import { publishableKeyFromHost } from '@clerk/react/internal';
+import { ClerkProvider as ClerkSdkProvider, SignIn as ClerkSignIn, SignUp as ClerkSignUp, useClerk as useClerkSdk, useUser as useUserSdk } from '@clerk/react';
 import { shadcn } from '@clerk/themes';
 import {
   ArrowLeft, ArrowUpRight, Award, Check, ChevronRight, CircleHelp, Clock3,
@@ -25,7 +24,7 @@ import NotFound from '@/pages/not-found';
 
 const queryClient = new QueryClient();
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, '');
-const clerkPubKey = publishableKeyFromHost(window.location.hostname, import.meta.env.VITE_CLERK_PUBLISHABLE_KEY);
+const clerkPubKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY || '';
 const clerkProxyUrl = import.meta.env.VITE_CLERK_PROXY_URL;
 const stripBase = (path: string) => basePath && path.startsWith(basePath) ? path.slice(basePath.length) || '/' : path;
 const clerkAppearance = {
@@ -68,6 +67,39 @@ const clerkAppearance = {
 
 const sports = ['All sports', 'Football', 'Cricket', 'Basketball', 'Tennis', 'Hockey', 'Kabaddi', 'Kho-Kho', 'Running', 'Climbing', 'Volleyball'];
 const initials = (name = 'PlayLocal') => name.split(' ').map((part) => part[0]).slice(0, 2).join('').toUpperCase();
+
+type AppAuthContextValue = {
+  isLoaded: boolean;
+  isSignedIn: boolean;
+  user: { id: string } | null;
+  signOut: (options?: { redirectUrl?: string }) => Promise<void> | void;
+};
+
+const AppAuthContext = createContext<AppAuthContextValue | null>(null);
+
+function useAppAuth() {
+  const auth = useContext(AppAuthContext);
+  if (!auth) throw new Error('PlayLocal authentication context is missing.');
+  return auth;
+}
+
+function useUser() {
+  const { isLoaded, isSignedIn, user } = useAppAuth();
+  return { isLoaded, isSignedIn, user };
+}
+
+function useClerk() {
+  const { signOut } = useAppAuth();
+  return { signOut };
+}
+
+function Show({ when, children }: { when: 'signed-in' | 'signed-out'; children: ReactNode }) {
+  const { isLoaded, isSignedIn } = useAppAuth();
+  if (!isLoaded) return null;
+  const visible = when === 'signed-in' ? isSignedIn : !isSignedIn;
+  return visible ? <>{children}</> : null;
+}
+
 
 function ActionButton({ children, onClick, type = 'button', variant = 'primary', disabled = false, className = '', testId = 'button-action' }: { children: ReactNode; onClick?: () => void; type?: 'button' | 'submit'; variant?: 'primary' | 'ghost' | 'outline'; disabled?: boolean; className?: string; testId?: string }) {
   const styles = variant === 'primary'
@@ -266,7 +298,7 @@ function ProfilePage() {
   const submit = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); const f = new FormData(event.currentTarget); const data = { name: String(f.get('name')), city: String(f.get('city')), bio: String(f.get('bio')), level: String(f.get('level')), lookingFor: String(f.get('lookingFor')), sports: String(f.get('sports')).split(',').map((s) => s.trim()).filter(Boolean), ...(avatar ? { avatar } : {}) }; update.mutate({ data }, { onSuccess: () => { toast({ title: 'Profile saved', description: 'Your local signal is looking good.' }); qc.invalidateQueries({ queryKey: getGetProfileQueryKey() }); setEditing(false); }, onError: () => toast({ title: 'Could not save profile', variant: 'destructive' }) }); };
   const handleAvatar = (event: ChangeEvent<HTMLInputElement>) => { const file = event.target.files?.[0]; if (!file) return; const reader = new FileReader(); reader.onload = () => setAvatar(String(reader.result)); reader.readAsDataURL(file); };
   const handleAchievementImage = (event: ChangeEvent<HTMLInputElement>) => { const file = event.target.files?.[0]; if (!file) return; if (file.size > 5 * 1024 * 1024) { toast({ title: 'That image is too large', description: 'Please choose an image under 5 MB.', variant: 'destructive' }); return; } const reader = new FileReader(); reader.onload = () => setAchievementImage(String(reader.result)); reader.readAsDataURL(file); };
-  const handleVideo = (event: ChangeEvent<HTMLInputElement>) => { const file = event.target.files?.[0]; if (!file) return; if (file.size > 8 * 1024 * 1024) { toast({ title: 'That clip is too large', description: 'Please choose a video under 8 MB.', variant: 'destructive' }); return; } const reader = new FileReader(); reader.onload = () => analyze.mutate({ data: { filename: file.name, contentType: file.type, videoBase64: String(reader.result).split(',')[1] || '' } }, { onSuccess: (result) => { setAnalysis(result); toast({ title: 'Analysis ready', description: 'A second set of eyes for your next session.' }); update.mutate({ data: { videos: [...(current?.videos || []), `${file.name} · analyzed`] } }, { onSuccess: () => qc.invalidateQueries({ queryKey: getGetProfileQueryKey() }) }); }, onError: () => toast({ title: 'Analysis unavailable', description: 'Try a shorter video.', variant: 'destructive' }) }); reader.readAsDataURL(file); };
+  const handleVideo = (event: ChangeEvent<HTMLInputElement>) => { const file = event.target.files?.[0]; if (!file) return; if (file.size > 8 * 1024 * 1024) { toast({ title: 'That clip is too large', description: 'Please choose a video under 8 MB.', variant: 'destructive' }); return; } const reader = new FileReader(); reader.onload = () => analyze.mutate({ data: { filename: file.name, contentType: file.type, videoBase64: String(reader.result).split(',')[1] || '' } }, { onSuccess: (result) => { setAnalysis(result); toast({ title: 'Analysis ready', description: 'A second set of eyes for your next session.' }); update.mutate({ data: { videos: [...(current?.videos || []), `${file.name} · analyzed`] } }, { onSuccess: () => qc.invalidateQueries({ queryKey: getGetProfileQueryKey() }) }); }, onError: (error) => { const status = (error as { status?: number }).status; toast({ title: status === 503 ? 'AI key not set' : 'Analysis unavailable', description: status === 503 ? 'Add GEMINI_API_KEY to enable video analysis. Other PlayLocal features still work.' : 'Try a shorter video.', variant: 'destructive' }); } }); reader.readAsDataURL(file); };
   if (!current) return <div className="mx-auto max-w-4xl px-5 py-12"><QueryState loading={profile.isLoading} error={profile.error} retry={() => profile.refetch()}><div /></QueryState></div>;
   return <div className="mx-auto max-w-5xl px-5 py-8 lg:px-14 lg:py-12"><div className="mb-8 flex items-end justify-between"><div><div className="mb-3 flex items-center gap-2 font-mono-ui text-[10px] uppercase tracking-[.2em] text-primary"><Compass size={13} />Your local signal</div><h1 className="font-display text-4xl font-bold tracking-tight sm:text-5xl">Your profile.</h1></div><ActionButton onClick={() => setEditing(!editing)} variant={editing ? 'outline' : 'primary'} testId="button-edit-profile">{editing ? 'Cancel' : 'Edit profile'}</ActionButton></div><div className="grid gap-6 lg:grid-cols-[.8fr_1.2fr]"><section className="rounded-3xl border border-border bg-card p-6"><div className="flex items-center gap-4"><div className="relative"><Avatar name={current.name} src={avatar || current.avatar} size="lg" /><label htmlFor="avatar-upload" data-testid="button-upload-avatar" className="absolute bottom-0 right-0 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border-2 border-card bg-primary text-primary-foreground"><Upload size={14} /><input id="avatar-upload" data-testid="input-upload-avatar" onChange={handleAvatar} type="file" accept="image/*" className="sr-only" /></label></div><div><h2 data-testid="text-profile-name" className="font-display text-2xl font-bold">{current.name}</h2><p data-testid="text-profile-city" className="mt-1 flex items-center gap-1 text-sm text-muted-foreground"><MapPin size={13} />{current.city}</p>{current.verified && <span className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-primary"><ShieldCheck size={13} />Verified player</span>}</div></div>{editing ? <form onSubmit={submit} className="mt-7 grid gap-4"><label><span className="field-label">Name</span><input required name="name" defaultValue={current.name} data-testid="input-profile-name" className="field" /></label><label><span className="field-label">City</span><input name="city" defaultValue={current.city} data-testid="input-profile-city" className="field" /></label><label><span className="field-label">Bio</span><textarea name="bio" defaultValue={current.bio} data-testid="input-profile-bio" className="field min-h-24 resize-none" /></label><label><span className="field-label">Sports, comma separated</span><input name="sports" defaultValue={current.sports.join(', ')} data-testid="input-profile-sports" className="field" /></label><div className="grid grid-cols-2 gap-3"><label><span className="field-label">Level</span><input name="level" defaultValue={current.level} data-testid="input-profile-level" className="field" /></label><label><span className="field-label">Looking for</span><input name="lookingFor" defaultValue={current.lookingFor} data-testid="input-profile-looking-for" className="field" /></label></div><ActionButton type="submit" disabled={update.isPending} testId="button-save-profile">{update.isPending ? 'Saving…' : 'Save changes'}</ActionButton></form> : <><p data-testid="text-profile-bio" className="mt-7 text-sm leading-relaxed text-muted-foreground">{current.bio}</p><div className="mt-5 flex flex-wrap gap-2">{current.sports.map((s) => <span key={s} className="rounded-full bg-secondary px-3 py-1.5 text-xs font-semibold text-secondary-foreground">{s}</span>)}<span className="rounded-full border border-border px-3 py-1.5 text-xs text-muted-foreground">{current.level}</span></div></>}</section><div className="space-y-6"><section className="rounded-3xl border border-border bg-card p-6"><div className="flex items-start justify-between"><div><div className="mb-2 flex items-center gap-2 font-mono-ui text-[10px] uppercase tracking-[.2em] text-primary"><Sparkles size={13} />AI skill analysis</div><h2 className="font-display text-xl font-bold">See what your game is saying.</h2><p className="mt-2 max-w-md text-sm leading-relaxed text-muted-foreground">Choose a clip from Proof videos below to get useful, human-readable feedback.</p></div><div className="rounded-xl bg-primary/10 p-3 text-primary"><Video size={20} /></div></div>{analysis && <AnalysisCard analysis={analysis} />}</section><section className="grid gap-6 sm:grid-cols-2"><div className="rounded-3xl border border-border bg-card p-6"><div className="mb-4 flex items-center justify-between gap-3"><div className="flex items-center gap-2 font-mono-ui text-[10px] uppercase tracking-[.2em] text-primary"><Trophy size={13} />Achievements</div><label htmlFor="achievement-image" data-testid="button-upload-achievement-image" className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-border px-3 py-2 text-xs font-semibold text-muted-foreground transition hover:border-primary/60 hover:text-foreground"><ImageIcon size={14} />Upload image<input id="achievement-image" data-testid="input-upload-achievement-image" onChange={handleAchievementImage} type="file" accept="image/*" className="sr-only" /></label></div>{achievementImage && <img src={achievementImage} alt="Achievement preview" data-testid="img-achievement-preview" className="mb-4 h-32 w-full rounded-2xl object-cover ring-1 ring-border" />}{current.achievements?.length ? <div className="space-y-3">{current.achievements.map((a) => <div key={a} className="flex items-start gap-3 text-sm"><Award size={16} className="mt-0.5 shrink-0 text-primary" />{a}</div>)}</div> : <p className="text-sm text-muted-foreground">{achievementImage ? 'Achievement image ready to add.' : 'Your next one belongs here.'}</p>}</div><div className="rounded-3xl border border-border bg-card p-6"><div className="mb-4 flex items-center justify-between gap-3"><div className="flex items-center gap-2 font-mono-ui text-[10px] uppercase tracking-[.2em] text-primary"><Video size={13} />Proof videos</div><label htmlFor="skill-video" data-testid="button-upload-video" className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-accent/60 bg-accent/5 px-3 py-2 text-xs font-semibold text-accent transition hover:bg-accent/10"><FileVideo size={14} />{analyze.isPending ? 'Reviewing…' : 'Upload video'}<input id="skill-video" data-testid="input-upload-video" onChange={handleVideo} type="file" accept="video/mp4,video/quicktime,video/*" className="sr-only" /></label></div>{current.videos?.length ? <div className="space-y-3">{current.videos.map((video) => <div key={video} className="flex items-center gap-2 text-sm"><PlayIcon /><span className="truncate">{video}</span></div>)}</div> : <p className="text-sm text-muted-foreground">Show a little of how you play.</p>}</div></section></div></div></div>;
 }
@@ -274,13 +306,17 @@ function ProfilePage() {
 function PlayIcon() { return <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent/15 text-accent"><ArrowUpRight size={13} /></span>; }
 function AnalysisCard({ analysis }: { analysis: SkillAnalysis }) { return <div data-testid="card-skill-analysis" className="mt-6 rounded-2xl border border-primary/20 bg-primary/5 p-5"><div className="flex items-center justify-between"><span className="font-mono-ui text-[10px] uppercase tracking-wider text-primary">Your read</span><span className="rounded-full bg-primary/15 px-2 py-1 text-[10px] font-bold text-primary">{analysis.confidence} confidence</span></div><p className="mt-3 text-sm leading-relaxed">{analysis.summary}</p><div className="mt-4 grid gap-4 sm:grid-cols-2"><div><div className="mb-2 text-xs font-bold text-primary">Strengths</div>{analysis.strengths.map((s) => <div key={s} className="mb-1 flex gap-2 text-xs text-muted-foreground"><Check size={13} className="shrink-0 text-primary" />{s}</div>)}</div><div><div className="mb-2 text-xs font-bold text-accent">Focus next</div>{analysis.focus.map((s) => <div key={s} className="mb-1 flex gap-2 text-xs text-muted-foreground"><Target size={13} className="shrink-0 text-accent" />{s}</div>)}</div></div></div>; }
 
-function SignInPage() { return <div className="app-noise flex min-h-[100dvh] items-center justify-center bg-background px-4"><SignIn routing="path" path={`${basePath}/sign-in`} signUpUrl={`${basePath}/sign-up`} /></div>; }
-function SignUpPage() { return <div className="app-noise flex min-h-[100dvh] items-center justify-center bg-background px-4"><SignUp routing="path" path={`${basePath}/sign-up`} signInUrl={`${basePath}/sign-in`} /></div>; }
+function DemoAuthPage() {
+  const [, setLocation] = useLocation();
+  return <div className="app-noise flex min-h-[100dvh] items-center justify-center bg-background px-4"><div className="w-full max-w-md rounded-3xl border border-border bg-card p-8 text-center"><div className="mb-3 font-display text-2xl font-bold">PlayLocal demo mode</div><p className="mb-6 text-sm leading-relaxed text-muted-foreground">This review build uses a shared demo player so the main experience can be tested without external authentication keys.</p><ActionButton onClick={() => setLocation('/')} className="w-full">Continue to PlayLocal</ActionButton></div></div>;
+}
+function SignInPage() { return clerkPubKey ? <div className="app-noise flex min-h-[100dvh] items-center justify-center bg-background px-4"><ClerkSignIn routing="path" path={`${basePath}/sign-in`} signUpUrl={`${basePath}/sign-up`} /></div> : <DemoAuthPage />; }
+function SignUpPage() { return clerkPubKey ? <div className="app-noise flex min-h-[100dvh] items-center justify-center bg-background px-4"><ClerkSignUp routing="path" path={`${basePath}/sign-up`} signInUrl={`${basePath}/sign-in`} /></div> : <DemoAuthPage />; }
 function ProtectedProfilePage() { const { isLoaded, isSignedIn } = useUser(); if (!isLoaded) return null; return isSignedIn ? <ProfilePage /> : <Redirect to="/sign-in" />; }
 function MainRouter() { return <AppShell><ErrorBoundary><Switch><Route path="/" component={HomePage} /><Route path="/places/:placeId" component={PlacePage} /><Route path="/groups" component={GroupsPage} /><Route path="/players" component={PlayersPage} /><Route path="/profile" component={ProtectedProfilePage} /><Route component={NotFound} /></Switch></ErrorBoundary></AppShell>; }
 function Router() { return <Switch><Route path="/sign-in/*?" component={SignInPage} /><Route path="/sign-up/*?" component={SignUpPage} /><Route component={MainRouter} /></Switch>; }
 function ClerkQueryClientCacheInvalidator() {
-  const { addListener } = useClerk();
+  const { addListener } = useClerkSdk();
   const previousUserId = useRef<string | null | undefined>(undefined);
   useEffect(() => addListener(({ user }) => {
     const userId = user?.id ?? null;
@@ -289,9 +325,34 @@ function ClerkQueryClientCacheInvalidator() {
   }), [addListener]);
   return null;
 }
+function ClerkAppContent() {
+  const clerkUser = useUserSdk();
+  const clerk = useClerkSdk();
+  const authValue = useMemo<AppAuthContextValue>(() => ({
+    isLoaded: clerkUser.isLoaded,
+    isSignedIn: Boolean(clerkUser.isSignedIn),
+    user: clerkUser.user ? { id: clerkUser.user.id } : null,
+    signOut: (options) => clerk.signOut(options),
+  }), [clerkUser.isLoaded, clerkUser.isSignedIn, clerkUser.user, clerk.signOut]);
+
+  return <AppAuthContext.Provider value={authValue}><QueryClientProvider client={queryClient}><ClerkQueryClientCacheInvalidator /><TooltipProvider><Router /><Toaster /></TooltipProvider></QueryClientProvider></AppAuthContext.Provider>;
+}
+
+function DemoAppWithRoutes() {
+  const authValue = useMemo<AppAuthContextValue>(() => ({
+    isLoaded: true,
+    isSignedIn: true,
+    user: { id: 'me' },
+    signOut: () => undefined,
+  }), []);
+
+  return <AppAuthContext.Provider value={authValue}><QueryClientProvider client={queryClient}><TooltipProvider><Router /><Toaster /></TooltipProvider></QueryClientProvider></AppAuthContext.Provider>;
+}
+
 function ClerkProviderWithRoutes() {
   const [, setLocation] = useLocation();
-  return <ClerkProvider publishableKey={clerkPubKey} proxyUrl={clerkProxyUrl} appearance={clerkAppearance} signInUrl={`${basePath}/sign-in`} signUpUrl={`${basePath}/sign-up`} localization={{ signIn: { start: { title: 'Welcome back', subtitle: 'Sign in to find games and people nearby' } }, signUp: { start: { title: 'Join PlayLocal', subtitle: 'Create your local player profile' } } }} routerPush={(to) => setLocation(stripBase(to))} routerReplace={(to) => setLocation(stripBase(to), { replace: true })}><QueryClientProvider client={queryClient}><ClerkQueryClientCacheInvalidator /><TooltipProvider><Router /><Toaster /></TooltipProvider></QueryClientProvider></ClerkProvider>;
+  return <ClerkSdkProvider publishableKey={clerkPubKey} proxyUrl={clerkProxyUrl} appearance={clerkAppearance} signInUrl={`${basePath}/sign-in`} signUpUrl={`${basePath}/sign-up`} localization={{ signIn: { start: { title: 'Welcome back', subtitle: 'Sign in to find games and people nearby' } }, signUp: { start: { title: 'Join PlayLocal', subtitle: 'Create your local player profile' } } }} routerPush={(to) => setLocation(stripBase(to))} routerReplace={(to) => setLocation(stripBase(to), { replace: true })}><ClerkAppContent /></ClerkSdkProvider>;
 }
-function App() { return <WouterRouter base={basePath}><ClerkProviderWithRoutes /></WouterRouter>; }
+
+function App() { return <WouterRouter base={basePath}>{clerkPubKey ? <ClerkProviderWithRoutes /> : <DemoAppWithRoutes />}</WouterRouter>; }
 export default App;

@@ -22,8 +22,10 @@ import {
 
 const router: IRouter = Router();
 
+const demoMode = process.env.DEMO_MODE === "true";
+
 const getUserId = (req: Parameters<Parameters<typeof router.get>[1]>[0]) =>
-  getAuth(req).userId;
+  demoMode ? "me" : getAuth(req).userId;
 
 const requireUser: RequestHandler = (req, res, next) => {
   const userId = getUserId(req);
